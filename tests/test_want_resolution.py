@@ -114,7 +114,7 @@ def test_a_shot_boundary_artifact_needs_its_label_sidecar(tmp_path, monkeypatch)
     assert v4_service._model_artifact_status(dict(config, type="python_model"))[0] is True
 
 
-def test_an_encrypted_shot_model_is_unavailable(monkeypatch):
+def test_a_licensed_shot_model_is_unavailable(monkeypatch):
     config = {"yaml_file_name": "shots", "model_file_name": "shots", "type": "shot_boundary",
               "model_category": ["shot_boundaries"], "model_license_name": "licenseV1.1"}
     monkeypatch.setattr(v4_service, "load_active_ai_models", lambda: [])
@@ -123,8 +123,8 @@ def test_an_encrypted_shot_model_is_unavailable(monkeypatch):
     server_manager = types.SimpleNamespace(pipeline_manager=types.SimpleNamespace(pipelines={}))
     [entry] = CATALOG_FUNCTION(server_manager)
     assert entry["incompatible"] is True
-    assert "must be unencrypted" in entry["incompatibility_reason"]
+    assert "must be plain .pt2 or .pt files" in entry["incompatibility_reason"]
 
     monkeypatch.setattr(v4_service, "_get_available_models_by_name", lambda: {"shots": config})
-    with pytest.raises(ValueError, match="must be unencrypted"):
+    with pytest.raises(ValueError, match="must be plain .pt2 or .pt files"):
         v4_service._validate_models_can_activate(["shots"], [])

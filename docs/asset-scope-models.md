@@ -182,11 +182,11 @@ a consumer should reject it.
 
 The artifact is a self-contained `.pt2` (`torch.export`) or `.pt` (TorchScript)
 module under `./models/`, exactly like every other model here — the server
-contains no model-specific code. It must be unencrypted: the model runs in
-float32, which the licensed runner cannot be asked for, so an encrypted
-artifact is listed as incompatible in the catalog, cannot be activated, and is
-refused at load. The model yaml gives exactly one `model_category`, the key its
-result is emitted under.
+contains no model-specific code. It must be a plain file, not a licensed one:
+the model runs in float32, which the licensed runner cannot be asked for, so a
+licensed artifact is listed as incompatible in the catalog, cannot be activated,
+and is refused at load. The model yaml gives exactly one `model_category`, the
+key its result is emitted under.
 
 **Signature**
 

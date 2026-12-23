@@ -45,14 +45,20 @@ class ScriptedModel:
 
 
 class FakeSource:
+    """An every-frame stream: ``(segment, [n, H, W, 3])`` clips, in order within
+    a segment. ``segments`` gives each segment's frame count."""
+
     backend_name = "fake"
 
-    def __init__(self, count):
-        self.count = count
+    def __init__(self, count, size=(WIDTH, HEIGHT), segments=None):
+        self.segment_counts = list(segments) if segments else [count]
+        self.size = size
 
     def __iter__(self):
-        blank = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
-        return ((index, blank) for index in range(self.count))
+        width, height = self.size
+        for segment, count in enumerate(self.segment_counts):
+            for start in range(0, count, 40):
+                yield segment, np.zeros((min(40, count - start), height, width, 3), dtype=np.uint8)
 
 
 def make_model(monkeypatch, *, window, context, ends_per_window, frames, fps=25.0,
@@ -107,16 +113,43 @@ def test_a_window_that_stops_short_leaves_a_placed_gap(monkeypatch):
     assert spans(result) == [(0, 90, False), (90, 100, True), (100, 150, False), (150, 200, False)]
 
 
-class SizedSource:
-    backend_name = "fake"
+def test_segments_are_windowed_separately_and_joined_in_video_order(monkeypatch):
+    """The shared decode delivers contiguous segments in parallel. Each is
+    windowed from its own first frame, and its shots are placed after the
+    frames of the segments before it."""
+    model = make_model(monkeypatch, window=100, context=0, ends_per_window=[[100]], frames=250)
+    monkeypatch.setattr(sbm, "make_video_frame_source",
+                        lambda *_args, **_kwargs: FakeSource(250, segments=[130, 120]))
+    result = model._analyze("/fake.mp4", False)
+    assert result["source_frame_count"] == 250
+    assert spans(result) == [(0, 100, False), (100, 130, False), (130, 230, False), (230, 250, False)]
 
-    def __init__(self, count, size):
-        self.count, self.size = count, size
 
-    def __iter__(self):
-        width, height = self.size
-        blank = np.zeros((height, width, 3), dtype=np.uint8)
-        return ((index, blank) for index in range(self.count))
+def test_a_segment_that_arrives_short_fails_the_analysis(monkeypatch):
+    """A truncated decode yields results that look plausible and are wrong."""
+    model = make_model(monkeypatch, window=100, context=0, ends_per_window=[[100]], frames=200)
+    source = FakeSource(200, segments=[100, 100])
+    source.segment_counts = [100, 140]   # what the decode says it produced
+
+    def clips():
+        yield 0, np.zeros((100, HEIGHT, WIDTH, 3), dtype=np.uint8)
+        yield 1, np.zeros((100, HEIGHT, WIDTH, 3), dtype=np.uint8)
+
+    source.__class__ = type("Short", (FakeSource,), {"__iter__": lambda self: clips()})
+    monkeypatch.setattr(sbm, "make_video_frame_source", lambda *_args, **_kwargs: source)
+    with pytest.raises(sbm.DenseStreamError, match="frames per segment"):
+        model._analyze("/fake.mp4", False)
+
+
+def test_a_stream_handed_in_is_used_instead_of_decoding(monkeypatch):
+    model = make_model(monkeypatch, window=100, context=0, ends_per_window=[[100]], frames=150)
+
+    def no_decode(*_args, **_kwargs):
+        raise AssertionError("the model must not decode for itself when it is given a stream")
+
+    monkeypatch.setattr(sbm, "make_video_frame_source", no_decode)
+    result = model._analyze("/fake.mp4", False, FakeSource(150))
+    assert spans(result) == [(0, 100, False), (100, 150, False)]
 
 
 def test_a_vr_video_is_padded_like_its_frames(monkeypatch):
@@ -131,7 +164,7 @@ def test_a_vr_video_is_padded_like_its_frames(monkeypatch):
         # The size a real decode yields: the requested size, else the crop,
         # else the source's own.
         size = decode_size or (crop[2:] if crop else native)
-        return SizedSource(150, size)
+        return FakeSource(150, size)
 
     monkeypatch.setattr(sbm, "make_video_frame_source", make_source)
     result = model._analyze("/fake.mp4", True)
@@ -246,9 +279,9 @@ def test_a_missing_new_start_label_is_rejected(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_an_encrypted_artifact_is_rejected_before_loading(tmp_path, monkeypatch):
+async def test_a_licensed_artifact_is_rejected_before_loading(tmp_path, monkeypatch):
     model = _labels_model(tmp_path, monkeypatch, LABELS, model_license_name="licenseV1.1")
-    with pytest.raises(ValueError, match="must be unencrypted"):
+    with pytest.raises(ValueError, match="must be plain .pt2 or .pt files"):
         await model.load()
 
 

@@ -6,6 +6,7 @@ from lib.configurator.configure_active_ai import (
     load_available_ai_models,
 )
 from lib.model.whole_asset import is_whole_asset_model
+from lib.utils.model_files import licensed_model_extension
 
 
 VALID_LOAD_POLICIES = {"use_loaded", "load_if_cheap", "load_or_fail"}
@@ -324,7 +325,7 @@ def _model_artifact_status(model_config):
 
     license_name = model_config.get("model_license_name")
     if license_name:
-        model_path = Path("./models") / f"{model_file_name}{_encrypted_model_extension(license_name)}"
+        model_path = Path("./models") / f"{model_file_name}{licensed_model_extension(license_name)}"
         return model_path.exists(), str(model_path)
 
     candidates = [Path("./models") / f"{model_file_name}.pt2", Path("./models") / f"{model_file_name}.pt"]
@@ -343,23 +344,8 @@ def _model_config_problem(model_config):
     """Why a model's configuration cannot work, or None."""
     if is_whole_asset_model(model_config) and model_config.get("model_license_name"):
         # The licensed runner cannot be asked for float32, which this model needs.
-        return "Shot-boundary artifacts must be unencrypted"
+        return "Shot-boundary artifacts must be plain .pt2 or .pt files, not licensed model files"
     return None
-
-
-def _encrypted_model_extension(license_name):
-    parts = str(license_name or "").split(".")
-    if len(parts) == 2:
-        minor_part = parts[-1]
-    elif len(parts) >= 3:
-        minor_part = parts[-2]
-    else:
-        minor_part = None
-    try:
-        minor = int(minor_part) if minor_part is not None else 1
-    except ValueError:
-        minor = 1
-    return {0: ".pt.enc", 1: ".pt2.enc", 2: ".ep.enc"}.get(minor, ".pt2.enc")
 
 
 def _validate_model_names(model_names, server_manager):

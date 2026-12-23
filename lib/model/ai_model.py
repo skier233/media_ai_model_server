@@ -9,6 +9,7 @@ from typing import Iterable, List
 from lib.model.model import Model
 from lib.model.ai_model_python.python_model import PythonModel
 from lib.utils.torch_device_selector import get_device_string
+from lib.utils.model_files import licensed_model_extension
 
 # Suppress the one-time "buffer is not writable" warning emitted by
 # torch.export.load → torch.frombuffer when loading .pt2 archives.
@@ -26,7 +27,7 @@ class AIModel(Model):
     """Base class for all AI models (tagging, detection, embedding).
 
     Owns shared lifecycle: config parsing, device selection, batch sizing,
-    model loading (encrypted via ModelRunner or unencrypted via PythonModel),
+    model loading (licensed via ModelRunner or plain via PythonModel),
     and inference dispatch.
 
     Subclasses implement worker_function() with domain-specific logic.
@@ -104,26 +105,17 @@ class AIModel(Model):
         self.logger.info(f"Loading model {self.model_file_name} with batch size {self.max_model_batch_size}, {self.max_queue_size}, {self.max_batch_size}")
         if self.model_license_name is not None:
             from ai_processing import ModelRunner
-            # Determine extension from license version minor (X.Y or X.Y.Z):
-            #   Y=0 -> .pt.enc, Y=1 -> .pt2.enc, Y=2 -> .ep.enc
-            _lic_parts = self.model_license_name.split(".")
-            if len(_lic_parts) == 2:
-                _minor_part = _lic_parts[-1]
-            elif len(_lic_parts) >= 3:
-                _minor_part = _lic_parts[-2]
-            else:
-                _minor_part = None
-            try:
-                _minor = int(_minor_part) if _minor_part is not None else 1
-            except ValueError:
-                _minor = 1
-            _ext_map = {0: ".pt.enc", 1: ".pt2.enc", 2: ".ep.enc"}
-            model_file_path = f"./models/{self.model_file_name}{_ext_map.get(_minor, '.pt2.enc')}"
+            # The license version's middle number picks the file format (see model_files).
+            extension = licensed_model_extension(self.model_license_name)
+            model_file_path = f"./models/{self.model_file_name}{extension}"
+            # A .trt.enc engine is built once for the config cap, so later batch size changes need no rebuild.
+            # Older runner builds do not know trt_max_batch_size: pass it for .trt.enc only.
+            extra = {"trt_max_batch_size": int(self._config_max_batch_cap or 0)} if extension == ".trt.enc" else {}
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", message=".*buffer is not writable.*", category=UserWarning)
                 self.model = ModelRunner(model_file_path, f"./models/{self.model_license_name}.lic",
                                          self.max_model_batch_size, self.device,
-                                         self.fill_to_batch, self.keep_on_device)
+                                         self.fill_to_batch, self.keep_on_device, **extra)
         else:
             pt2 = Path(f"./models/{self.model_file_name}.pt2")
             pt = Path(f"./models/{self.model_file_name}.pt")

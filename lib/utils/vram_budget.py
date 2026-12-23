@@ -2,6 +2,8 @@ import logging
 import os
 import torch
 
+from lib.utils.model_files import licensed_model_extension
+
 logger = logging.getLogger("logger")
 
 # Overhead for CUDA context, PyTorch caching allocator batch buffers,
@@ -28,10 +30,7 @@ def get_total_vram_mb(device_str):
 def estimate_model_weight_mb(model_file_name, model_license_name=None):
     """Estimate on-GPU weight memory from the model file size on disk."""
     if model_license_name is not None:
-        if model_license_name.endswith(".0"):
-            path = f"./models/{model_file_name}.pt.enc"
-        else:
-            path = f"./models/{model_file_name}.pt2.enc"
+        path = f"./models/{model_file_name}{licensed_model_extension(model_license_name)}"
     else:
         path = None
         for ext in (".pt2", ".pt"):

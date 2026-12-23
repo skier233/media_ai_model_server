@@ -115,7 +115,7 @@ class AIShotBoundaryModel(AIModel):
             # The licensed runner's raw multi-output call takes no precision
             # argument, and this model must run in float32 (see _run_window).
             raise ValueError(
-                f"{self._name}: shot-boundary artifacts must be unencrypted .pt2 or .pt files"
+                f"{self._name}: shot-boundary artifacts must be plain .pt2 or .pt files, not licensed model files"
             )
         categories = self.model_category if isinstance(self.model_category, list) else [self.model_category]
         categories = [str(category).strip() for category in categories if str(category or "").strip()]
