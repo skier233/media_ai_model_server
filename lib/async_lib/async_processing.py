@@ -132,6 +132,10 @@ class ModelProcessor():
         """Why this model should not run for ``item``, or None if it should."""
         if not self.is_ai_model:
             return None
+        # The request already failed, timed out or was cancelled. Region and
+        # frame children are skipped, not dropped, so that they still finish.
+        if item.item_future.root_future.future.done():
+            return "request_ended"
         skipped_categories = _resolve_optional_future_value(
             item.item_future,
             item.input_names,
