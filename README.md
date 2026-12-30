@@ -57,6 +57,10 @@ To see the benefits of AI Tagging for yourself, feel free to join as a Patron Me
 
 [Quickstart Guide](https://github.com/skier233/nsfw_ai_model_server/wiki/NSFW-AI-Tagging-Quickstart-Guide)
 
+## API
+
+To analyze images without a shared filesystem, see the [image upload API](docs/image-upload-api.md).
+
 ## Support
 
 If you have any questions, run into issues when installing, or have ideas for the future or just want to chat about the project, feel free to join my [discord server](https://discord.gg/EvYbZBf) and I'd be happy to chat!
