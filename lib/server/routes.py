@@ -3,14 +3,16 @@ import json
 import logging
 import os
 import numpy as np
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from lib.model.postprocessing import tag_models, timeframe_processing
 from lib.model.postprocessing.AI_VideoResult import AIVideoResult
+from lib.model.preprocessing_python.image_source import ImageSource
 from lib.model.preprocessing.input_logic import process_video_preprocess
 from lib.server.api_definitions import (
     AudioRequest,
     AudioRequestV4,
     CustomPipelineRequestV4,
+    ImageOptionsV4,
     ImagePathList,
     ImageRequestV3,
     ImageRequestV4,
@@ -23,6 +25,7 @@ from lib.server.api_definitions import (
     VideoRequestV4,
     VideoResult,
 )
+from lib.server.image_upload import RejectedImage, UploadLimits, read_image_upload
 from lib.server.text_encoding_service import text_encoding_service
 from lib.server.server_manager import server_manager, app, outstanding_requests_middleware
 from lib.server.v4_service import (
@@ -45,6 +48,8 @@ from lib.model.postprocessing.category_settings import category_config
 # points at the v4 pipelines and emits an incompatible payload shape.
 V3_IMAGE_PIPELINE = "image_pipeline_dynamic_v3"
 V3_VIDEO_PIPELINE = "video_pipeline_dynamic_v3"
+
+upload_limits = UploadLimits.from_config(server_manager.config)
 
 
 def _sanitize_for_log(obj, _depth=0):
@@ -643,34 +648,67 @@ async def delete_v4_custom_pipeline(pipeline_name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/v4/analyze/images")
-async def process_images_v4(request: ImageRequestV4):
+async def _wait_for_disconnect(request: Request):
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _gather_until_disconnect(tasks, request: Request | None):
+    """Gather *tasks*, but stop them if the client of *request* disconnects.
+
+    Only use a request whose body has been read completely.
+    """
+    gathered = asyncio.gather(*tasks, return_exceptions=True)
+    # Mark a cancellation as retrieved, or asyncio logs it as an error.
+    gathered.add_done_callback(lambda future: future.cancelled() or future.exception())
+    if request is None:
+        return await gathered
+    watcher = asyncio.create_task(_wait_for_disconnect(request))
+    try:
+        await asyncio.wait({gathered, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        if not gathered.done():
+            raise HTTPException(status_code=499, detail="Client disconnected")
+        return gathered.result()
+    finally:
+        watcher.cancel()
+        gathered.cancel()
+
+
+async def _analyze_images_v4(options: ImageOptionsV4, images, disconnect_request: Request | None = None):
+    """Run *images* (paths or ``ImageSource`` objects) through an image pipeline.
+
+    A disconnect stops inference only. Model loading always completes, because
+    a partial reload would leave the server without working pipelines.
+    """
+    futures = []
     try:
         requested_model_names, reloaded = await resolve_request_models(
             server_manager,
-            request.want,
+            options.want,
             default_scope="asset",
-            load_policy=request.load_policy,
+            load_policy=options.load_policy,
         )
-        pipeline_name = request.pipeline_name or server_manager.default_image_pipeline
+        pipeline_name = options.pipeline_name or server_manager.default_image_pipeline
         requested_model_names = expand_requested_models_with_dependencies(
             server_manager, pipeline_name, requested_model_names
         )
         timeout = _get_request_timeout()
-        futures = [
-            await server_manager.get_request_future(
-                [path, request.threshold, request.return_confidence, request.categories_to_skip, requested_model_names or None],
-                pipeline_name,
+        for image in images:
+            futures.append(
+                await server_manager.get_request_future(
+                    [image, options.threshold, options.return_confidence, options.categories_to_skip, requested_model_names or None],
+                    pipeline_name,
+                )
             )
-            for path in request.paths
-        ]
-        if timeout > 0:
-            results = await asyncio.gather(*[_await_with_timeout(f, timeout) for f in futures], return_exceptions=True)
-        else:
-            results = await asyncio.gather(*futures, return_exceptions=True)
+        results = await _gather_until_disconnect(
+            [_await_with_timeout(f, timeout) for f in futures], disconnect_request
+        )
 
         for index, result in enumerate(results):
-            if isinstance(result, Exception):
+            # File access can also raise TimeoutError, but then it has an errno.
+            if timeout > 0 and isinstance(result, asyncio.TimeoutError) and getattr(result, "errno", None) is None:
+                results[index] = {"error": f"Timed out after {timeout:g} seconds"}
+            elif isinstance(result, Exception):
                 results[index] = {"error": str(result)}
 
         pipeline = server_manager.pipeline_manager.get_pipeline(pipeline_name)
@@ -681,6 +719,8 @@ async def process_images_v4(request: ImageRequestV4):
             "reloaded": reloaded,
             "metrics": _aggregate_metrics(results, "image_count"),
         }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except RuntimeError as e:
@@ -689,6 +729,74 @@ async def process_images_v4(request: ImageRequestV4):
         logger.error(f"Error processing images v4: {e}")
         logger.debug("Stack trace:", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        # Workers skip queued items whose future is done.
+        for future in futures:
+            future.future.cancel()
+
+
+@app.post("/v4/analyze/images")
+async def process_images_v4(request: ImageRequestV4):
+    return await _analyze_images_v4(request, request.paths)
+
+
+@app.post(
+    "/v4/analyze/images/upload",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["images"],
+                        "properties": {
+                            "images": {
+                                "type": "array",
+                                "items": {"type": "string", "format": "binary"},
+                                "description": "JPEG, PNG or WebP files. Repeat the field for each image.",
+                            },
+                            "request": {
+                                "type": "string",
+                                "description": (
+                                    "JSON object with the same options as /v4/analyze/images, except paths. "
+                                    "Optional ids: one unique string per image, in the same order."
+                                ),
+                                "example": '{"ids": ["photo-1"], "want": [{"capability": "detection"}]}',
+                            },
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
+async def process_uploaded_images_v4(request: Request):
+    """Analyze images sent in the request body. Images are kept in memory only."""
+    # A model reload waits for outstanding requests. An upload does not use the
+    # pipelines until its body has arrived, so a slow client must not block it.
+    outstanding_requests_middleware.outstanding_requests -= 1
+    try:
+        upload = await read_image_upload(request, upload_limits)
+    finally:
+        outstanding_requests_middleware.outstanding_requests += 1
+    sources = [image for image in upload.images if isinstance(image, ImageSource)]
+    try:
+        response = await _analyze_images_v4(upload.options, sources, disconnect_request=request)
+    finally:
+        for source in sources:
+            source.release()
+
+    # Put rejected images back in submission order and identify every error.
+    analyzed = iter(response["result"])
+    results = []
+    for image in upload.images:
+        result = {"error": image.error} if isinstance(image, RejectedImage) else next(analyzed)
+        if "error" in result:
+            result = {"asset_id": image.asset_id, **result}
+        results.append(result)
+    response["result"] = results
+    return response
 
 
 @app.post("/v4/analyze/video")

@@ -47,14 +47,21 @@ class AnalyzeWantV4(BaseModel):
     from_detection: str | None = None
 
 
-class ImageRequestV4(BaseModel):
-    paths: List[str]
+class ImageOptionsV4(BaseModel):
     pipeline_name: str | None = None
     threshold: float = None
     return_confidence: bool = True
     categories_to_skip: List[str] | None = None
     want: List[AnalyzeWantV4] | None = None
     load_policy: str = "use_loaded"
+
+
+class ImageRequestV4(ImageOptionsV4):
+    paths: List[str]
+
+
+class ImageUploadOptionsV4(ImageOptionsV4):
+    ids: List[str] | None = None
 
 
 class VideoRequestV4(BaseModel):
