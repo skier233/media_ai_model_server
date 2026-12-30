@@ -18,6 +18,7 @@ import torchvision
 import numpy as np
 #from deffcode import Sourcer
 
+from lib.model.preprocessing_python.image_source import ImageSource, apply_orientation
 from lib.pipeline.preprocess_spec import NORMALIZATION_PRESETS
 
 
@@ -198,7 +199,25 @@ def _load_image_with_pillow(image_path: str, *, file_obj: Optional[IO[bytes]] = 
     return _ensure_rgb_channels(tensor, image_path)
 
 
-def _load_image_tensor(image_path: str) -> torch.Tensor:
+def _load_image_from_source(source: ImageSource) -> torch.Tensor:
+    data = source.data
+    if data is None:
+        raise ValueError("Image was released because its request ended")
+    try:
+        if _is_rocm_build():
+            tensor = _load_image_with_pillow(str(source), file_obj=io.BytesIO(data))
+        else:
+            byte_tensor = torch.frombuffer(bytearray(data), dtype=torch.uint8)
+            tensor = _finalize_decoded_tensor(decode_image(byte_tensor, mode=ImageReadMode.RGB), str(source))
+    except Exception as exc:
+        raise ValueError("Image could not be decoded; the file may be corrupt") from exc
+    return apply_orientation(tensor, source.orientation)
+
+
+def _load_image_tensor(image_path: str | ImageSource) -> torch.Tensor:
+    if isinstance(image_path, ImageSource):
+        return _load_image_from_source(image_path)
+
     archive_parts = _split_zip_archive_path(image_path)
     if archive_parts is not None:
         archive_path, member_path = archive_parts

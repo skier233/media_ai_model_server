@@ -8,6 +8,8 @@ from torchvision.io import read_image
 
 from lib.model.ai_model import AIModel
 from lib.utils.cuda_health import cuda_health
+from lib.model.preprocessing_python.image_preprocessing import _load_image_tensor
+from lib.model.preprocessing_python.image_source import ImageSource
 
 
 class AIFaceDetectionModel(AIModel):
@@ -73,6 +75,9 @@ class AIFaceDetectionModel(AIModel):
             return source
 
         image_path = item_future["image_path"]
+        if isinstance(image_path, ImageSource):
+            # Its string form is a caller-provided ID, never a path to open.
+            return _load_image_tensor(image_path)
         if image_path is not None:
             image = read_image(str(image_path))
             return image
