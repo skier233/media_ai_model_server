@@ -1,0 +1,4 @@
+# Extra packages for the automated tests (install a platform requirements file first)
+pytest
+httpx
+pytest-asyncio

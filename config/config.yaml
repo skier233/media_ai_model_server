@@ -9,3 +9,8 @@ default_video_pipeline: video_pipeline_dynamic_v4
 default_audio_pipeline: audio_pipeline_v4
 loglevel: INFO
 port: 8000
+image_upload_limits:           # Limits for /v4/analyze/images/upload
+  max_image_mb: 20
+  max_images: 16
+  max_request_mb: 100
+  max_image_megapixels: 50
