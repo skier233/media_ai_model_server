@@ -85,6 +85,8 @@ try {
 
     conda activate ai_model_server
     pip uninstall ai-processing -y
+    # Standard TensorRT was replaced by TensorRT for RTX; the two must not be installed together.
+    pip uninstall torch-tensorrt tensorrt tensorrt_cu13 tensorrt_cu13_bindings tensorrt_cu13_libs -y
 
     $environmentCandidates = @(
         (Join-Path $RepoRoot "environment-windows.yml"),

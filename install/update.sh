@@ -97,6 +97,8 @@ main() {
             ;;
         "")
             env_file="$script_dir/environment-linux.yml"
+            # Standard TensorRT was replaced by TensorRT for RTX; the two must not be installed together.
+            pip uninstall torch-tensorrt tensorrt tensorrt_cu13 tensorrt_cu13_bindings tensorrt_cu13_libs -y || true
             conda env update --file "$env_file"
             ;;
         *)

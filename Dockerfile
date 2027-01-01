@@ -1,6 +1,6 @@
 # No nvidia/cuda base image: the torch cu132 wheels ship their own CUDA 13.2
-# runtime, cuDNN and cuBLAS via the nvidia-* pip packages, and TensorRT comes
-# from tensorrt_cu13_libs. The host driver (R580+) is injected at run time by
+# runtime, cuDNN and cuBLAS via the nvidia-* pip packages, and TensorRT for RTX
+# comes from tensorrt_rtx_cu13_libs. The host driver (R580+) is injected at run time by
 # the NVIDIA Container Toolkit (`--gpus all` / the compose deploy block).
 FROM python:3.12-slim
 
