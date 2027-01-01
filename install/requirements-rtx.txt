@@ -1,0 +1,9 @@
+-r requirements-base.txt
+# NVIDIA RTX GPU requirements with TensorRT for RTX (Windows/Linux, RTX 30 series and newer).
+# Prebuilt engines (.ep.enc) run on every supported RTX GPU: nothing is built on the user's PC.
+# torch-tensorrt-rtx replaces torch-tensorrt: never install both (or the standard tensorrt wheels) in one environment.
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.15.0
+# No torchvision is paired with torch 2.15 yet; 0.29.1 requires torch>=2.14.
+torchvision==0.29.1
+torch-tensorrt-rtx==2.15.0

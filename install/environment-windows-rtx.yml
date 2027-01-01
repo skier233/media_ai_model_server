@@ -1,0 +1,11 @@
+name: ai_model_server_rtx
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+    - -r requirements-rtx.txt
+    - ../dist/ai_processing-0.0.0-cp312-cp312-win_amd64.whl  # [win]
+    - wmi
+    - windows-curses
