@@ -69,6 +69,9 @@ class AIAudioEmbeddingModel(AIModel):
 
             if isinstance(embeddings, torch.Tensor):
                 embeddings = embeddings.cpu().numpy()
+            # The runner returns float16. A norm above about 256 overflows there to inf,
+            # and dividing by it turns the whole vector into zeros.
+            embeddings = np.asarray(embeddings, dtype=np.float32)
 
             # L2 normalize
             if self.l2_normalize:
